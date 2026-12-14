@@ -1,7 +1,7 @@
 //! Scanner discovery over mDNS / DNS-SD (`_uscan._tcp` and `_uscans._tcp`).
 
 use super::endpoint::{DEFAULT_ROOT, Endpoint};
-use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent};
+use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent, instance_name_unescaped};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
@@ -109,15 +109,11 @@ fn scanner_from_service(service: &ResolvedService) -> Option<ScannerInfo> {
     let tls = service.ty_domain == SERVICE_HTTPS;
     let root = service.get_property_val_str("rs").unwrap_or(DEFAULT_ROOT);
     let host = preferred_host(service)?;
-    let instance = service
-        .fullname
-        .strip_suffix(&format!(".{}", service.ty_domain))
-        .unwrap_or(&service.fullname);
     let name = service
         .get_property_val_str("ty")
         .filter(|ty| !ty.is_empty())
         .map(str::to_owned)
-        .unwrap_or_else(|| unescape_instance_name(instance));
+        .unwrap_or_else(|| instance_name_unescaped(&service.fullname));
     Some(ScannerInfo {
         name,
         uuid: service.get_property_val_str("UUID").map(str::to_owned),
@@ -147,44 +143,9 @@ fn preferred_host(service: &ResolvedService) -> Option<String> {
     (!host.is_empty()).then(|| host.to_owned())
 }
 
-/// DNS-SD instance names escape spaces and punctuation as `\032` or `\.`.
-fn unescape_instance_name(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    let mut chars = name.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        let digits: String = std::iter::from_fn(|| chars.next_if(char::is_ascii_digit))
-            .take(3)
-            .collect();
-        match digits.parse::<u8>() {
-            Ok(code) if digits.len() == 3 => out.push(char::from(code)),
-            _ => {
-                out.push_str(&digits);
-                if digits.is_empty() {
-                    out.extend(chars.next());
-                }
-            }
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn unescapes_instance_names() {
-        assert_eq!(
-            unescape_instance_name(r"Example\032Inkjet\032MFP"),
-            "Example Inkjet MFP"
-        );
-        assert_eq!(unescape_instance_name(r"a\.b\\c"), r"a.b\c");
-        assert_eq!(unescape_instance_name("plain"), "plain");
-    }
 
     #[test]
     fn merges_endpoints_preferring_http() {
